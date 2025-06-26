@@ -167,6 +167,7 @@ async function processPipelineThreads(client) {
 
         let scheduledAnyPing = false;
         let shouldMarkAsProcessed = false;
+        let skippedAllDueToMonth = dates.length > 0;
 
         for (const dateObj of dates) {
           const dateStr = dateObj.Date;
@@ -180,6 +181,8 @@ async function processPipelineThreads(client) {
             );
             continue;
           }
+
+          skippedAllDueToMonth = false;
 
           const eventUnixTime = dateStringToUnix(dateStr);
           const pingUnixTime = eventUnixTime + 86400; // 1 day after the event
@@ -226,7 +229,7 @@ async function processPipelineThreads(client) {
           }
         }
 
-        // Mark thread as processed if any ping was scheduled, or if shouldMarkAsProcessed, or if no valid dates found
+        // Mark thread as processed if any ping was scheduled, or if shouldMarkAsProcessed, or if no valid dates found, or if all dates were skipped due to month filter
         // Allow pings up to 4 days after the event date
         const allPingDates = dates
           .map((dateObj) => {
@@ -243,7 +246,8 @@ async function processPipelineThreads(client) {
           scheduledAnyPing ||
           shouldMarkAsProcessed ||
           dates.length === 0 ||
-          allTooOld
+          allTooOld ||
+          skippedAllDueToMonth
         ) {
           processedThreadIds.push(thread.id);
           console.log(`Marked thread ${thread.id} as processed`);
