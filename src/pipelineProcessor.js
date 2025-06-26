@@ -260,7 +260,8 @@ async function extractDatesFromMessage(messageContent) {
  */
 function dateStringToUnix(dateStr) {
   const [day, month, year] = dateStr.split("/").map(Number);
-  const date = new Date(year, month - 1, day);
+  // Set time to 10:00 AM
+  const date = new Date(year, month - 1, day, 10, 0, 0, 0);
   return Math.floor(date.getTime() / 1000);
 }
 
