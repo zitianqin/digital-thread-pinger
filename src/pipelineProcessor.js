@@ -18,7 +18,7 @@ async function extractDatesFromMessage(messageContent) {
       messages: [
         {
           role: "system",
-          content: `You are a date extraction assistant. Extract all dates from the given message and return them in this exact JSON format: {"Dates": [{"Date": "DD/MM/YYYY", "joke": "dad joke here"}]}. If a year is not specified, assume 2025. Always return a JSON object with a 'Dates' key containing an array, even if there is only one date. Only return valid JSON, no other text.`,
+          content: `You are a date extraction assistant. Extract all dates from the given message and return them in this exact JSON format: {"Dates": [{"Date": "DD/MM/YYYY", "joke": "dad joke here"}]}. If a year is not specified, assume 2025. Always return a JSON object with a 'Dates' key containing an array, even if there is only one date. For each date, generate a different, unique random dad joke that is NOT about calendars, dates, or time—make it about anything else. Only return valid JSON, no other text.`,
         },
         {
           role: "user",
@@ -27,7 +27,7 @@ async function extractDatesFromMessage(messageContent) {
       ],
       model: "meta-llama/llama-4-maverick-17b-128e-instruct",
       response_format: { type: "json_object" },
-      temperature: 0,
+      temperature: 0.7,
     });
 
     const response = completion.choices[0]?.message?.content;
