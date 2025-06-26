@@ -3,6 +3,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { Client, Collection, Events, GatewayIntentBits } = require("discord.js");
 const { sendScheduledMessages } = require(path.join(__dirname, "utils.js"));
+const { startPipelineScheduler } = require(path.join(
+  __dirname,
+  "pipelineProcessor.js"
+));
 
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
 
@@ -48,6 +52,9 @@ client.once(Events.ClientReady, (c) => {
     () => sendScheduledMessages(client),
     60000
   );
+
+  // Start the pipeline processor scheduler
+  startPipelineScheduler(client);
 });
 
 // When a command interaction is created, find the corresponding command and execute it.

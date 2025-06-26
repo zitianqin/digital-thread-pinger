@@ -56,7 +56,19 @@ async function sendScheduledMessages(client) {
   }
 
   for (const reminder of remindersToSend) {
-    if (!reminder.anonymous) {
+    // Handle pipeline pings differently - no "scheduled by" embed
+    if (reminder.isPipelinePing) {
+      try {
+        await sendMessage(
+          client,
+          reminder.channel.id,
+          reminder.reminder,
+          reminder.attachments
+        );
+      } catch (error) {
+        console.error(error);
+      }
+    } else if (!reminder.anonymous) {
       const msg_author_embed = new EmbedBuilder()
         .setColor(0x0099ff)
         .setDescription(

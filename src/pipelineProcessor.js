@@ -1,0 +1,274 @@
+const Groq = require("groq-sdk");
+const path = require("node:path");
+const { getData, setData } = require(path.join(__dirname, "dataStore.js"));
+
+// Initialize Groq client
+const groq = new Groq({
+  apiKey: process.env.GROQ_API_KEY,
+});
+
+/**
+ * Extracts dates and a dad joke from a message using Groq's Llama Scout model
+ * @param {string} messageContent - The content of the message to analyze
+ * @returns {Promise<Array<{Date: string, joke?: string}>>} - Array of dates and optional jokes
+ */
+async function extractDatesFromMessage(messageContent) {
+  try {
+    const completion = await groq.chat.completions.create({
+      messages: [
+        {
+          role: "system",
+          content: `You are a date extraction assistant. Extract all dates from the given message and return them in JSON format as an array of objects with the key 'Date' and value in DD/MM/YYYY format. If a year is not specified, assume 2025. For each date, also include a key 'joke' with a random dad joke (do not use the message content for the joke, just make up a new one). Only return valid JSON, no other text. Example: [{"Date": "09/07/2025", "joke": "I'm afraid for the calendar. Its days are numbered."}]`,
+        },
+        {
+          role: "user",
+          content: `Extract all dates from this message: ${messageContent}`,
+        },
+      ],
+      model: "meta-llama/llama-4-maverick-17b-128e-instruct",
+      response_format: { type: "json_object" },
+      temperature: 0,
+    });
+
+    const response = completion.choices[0]?.message?.content;
+    console.log("Raw LLM output:", response);
+    if (!response) {
+      console.error("No response from Groq API");
+      return [];
+    }
+
+    const parsed = JSON.parse(response);
+    const dateArray = Array.isArray(parsed.dates)
+      ? parsed.dates
+      : Array.isArray(parsed.Dates)
+      ? parsed.Dates
+      : [];
+    return dateArray;
+  } catch (error) {
+    console.error("Error extracting dates from message:", error);
+    return [];
+  }
+}
+
+/**
+ * Converts DD/MM/YYYY date string to Unix timestamp
+ * @param {string} dateStr - Date in DD/MM/YYYY format
+ * @returns {number} - Unix timestamp
+ */
+function dateStringToUnix(dateStr) {
+  const [day, month, year] = dateStr.split("/").map(Number);
+  const date = new Date(year, month - 1, day);
+  return Math.floor(date.getTime() / 1000);
+}
+
+/**
+ * Converts Unix timestamp to DD/MM/YYYY format
+ * @param {number} unixTime - Unix timestamp
+ * @returns {string} - Date in DD/MM/YYYY format
+ */
+function unixToDateString(unixTime) {
+  const date = new Date(unixTime * 1000);
+  const day = date.getDate().toString().padStart(2, "0");
+  const month = (date.getMonth() + 1).toString().padStart(2, "0");
+  const year = date.getFullYear();
+  return `${day}/${month}/${year}`;
+}
+
+/**
+ * Processes all threads in the pipeline channel
+ * @param {Client} client - Discord client instance
+ */
+async function processPipelineThreads(client) {
+  try {
+    const pipelineChannelId = process.env.PIPELINE_CHANNEL_ID;
+    if (!pipelineChannelId) {
+      console.error("PIPELINE_CHANNEL_ID not set in environment variables");
+      return;
+    }
+
+    const channel = await client.channels.fetch(pipelineChannelId);
+    if (!channel) {
+      console.error(`Could not fetch channel with ID: ${pipelineChannelId}`);
+      return;
+    }
+
+    // Fetch all threads in the channel
+    const threads = await channel.threads.fetchActive();
+    const archivedThreads = await channel.threads.fetchArchived();
+    const allThreads = [
+      ...threads.threads.values(),
+      ...archivedThreads.threads.values(),
+    ];
+
+    console.log(`Found ${allThreads.length} threads in pipeline channel`);
+
+    const data = getData();
+    const processedThreadIds = data.processedThreadIds || [];
+    const currentTime = Math.floor(Date.now() / 1000);
+
+    for (const thread of allThreads) {
+      // Skip if already processed
+      if (processedThreadIds.includes(thread.id)) {
+        continue;
+      }
+
+      // Skip if a scheduled ping for this thread and date already exists
+      const scheduledReminders = data.reminders.filter(
+        (r) => r.id && r.id.startsWith(`pipeline_${thread.id}_`)
+      );
+      if (scheduledReminders.length > 0) {
+        continue;
+      }
+
+      try {
+        // Fetch the starter message of the thread
+        const starterMessage = await thread.fetchStarterMessage();
+        if (!starterMessage) {
+          console.log(`No starter message found for thread: ${thread.id}`);
+          continue;
+        }
+
+        console.log(
+          `Starter message for thread ${thread.id}:`,
+          starterMessage.content
+        );
+
+        // Preprocess: extract only the text after the colon on lines containing 'Launch'
+        const launchLines = starterMessage.content
+          .split("\n")
+          .filter(
+            (line) =>
+              line.toLowerCase().includes("launch") && line.includes(":")
+          )
+          .map((line) => line.split(":").slice(1).join(":").trim());
+        const llmInput = launchLines.join("\n");
+        console.log(`LLM input for thread ${thread.id}:`, llmInput);
+
+        // Extract dates from the preprocessed message content
+        const dates = await extractDatesFromMessage(llmInput);
+        console.log(
+          `Extracted ${dates.length} dates from thread ${thread.id}:`,
+          dates
+        );
+
+        let scheduledAnyPing = false;
+        let shouldMarkAsProcessed = false;
+
+        for (const dateObj of dates) {
+          const dateStr = dateObj.Date;
+          if (!dateStr) continue;
+
+          const eventUnixTime = dateStringToUnix(dateStr);
+          const pingUnixTime = eventUnixTime + 86400; // 1 day after the event
+
+          // If the ping date is more than 1 day in the past, mark as processed
+          if (pingUnixTime < currentTime - 86400) {
+            shouldMarkAsProcessed = true;
+            continue;
+          }
+
+          // Schedule ping to Digital Director, include joke if present
+          const joke = dateObj.joke || dateObj.Joke;
+          const pingMessage = `<@&1289590871364210755> - ${
+            joke ? `[${joke}]` : ""
+          } This event was scheduled for ${dateStr}. Please review and take action.`;
+
+          const newItem = {
+            id: `pipeline_${thread.id}_${dateStr}`,
+            channel: thread,
+            user: { id: "pipeline-bot" },
+            reminder: pingMessage,
+            unixReminderTime: pingUnixTime,
+            attachments: [],
+            anonymous: false,
+            isPipelinePing: true,
+          };
+
+          // Insert the ping into the reminders array in chronological order
+          let index = 0;
+          while (
+            index < data.reminders.length &&
+            data.reminders[index].unixReminderTime <= newItem.unixReminderTime
+          ) {
+            index++;
+          }
+
+          data.reminders.splice(index, 0, newItem);
+          scheduledAnyPing = true;
+          console.log(
+            `Scheduled ping for thread ${thread.id} on ${unixToDateString(
+              pingUnixTime
+            )}`
+          );
+        }
+
+        // Mark thread as processed if any ping was scheduled, or if shouldMarkAsProcessed, or if no dates found
+        if (scheduledAnyPing || shouldMarkAsProcessed || dates.length === 0) {
+          processedThreadIds.push(thread.id);
+          console.log(`Marked thread ${thread.id} as processed`);
+        }
+      } catch (error) {
+        if (error.code === 10008) {
+          console.warn(
+            `Starter message for thread ${thread.id} was deleted. Skipping.`
+          );
+        } else {
+          console.error(`Error processing thread ${thread.id}:`, error);
+        }
+      }
+    }
+
+    // Save the updated data
+    data.processedThreadIds = processedThreadIds;
+
+    // Purge duplicates and reminders for processed threads from scheduled messages
+    const seenIds = new Set();
+    data.reminders = data.reminders.filter((reminder) => {
+      // Remove if the thread is processed
+      if (reminder.id && reminder.id.startsWith("pipeline_")) {
+        const threadId = reminder.id.split("_")[1];
+        if (processedThreadIds.includes(threadId)) {
+          return false;
+        }
+      }
+      // Remove duplicates (keep first occurrence)
+      if (reminder.id && seenIds.has(reminder.id)) {
+        return false;
+      }
+      if (reminder.id) {
+        seenIds.add(reminder.id);
+      }
+      return true;
+    });
+
+    setData(data);
+
+    console.log(
+      `Pipeline processing complete. Processed ${allThreads.length} threads.`
+    );
+  } catch (error) {
+    console.error("Error in processPipelineThreads:", error);
+  }
+}
+
+/**
+ * Starts the pipeline processing scheduler (runs every 12 hours)
+ * @param {Client} client - Discord client instance
+ */
+function startPipelineScheduler(client) {
+  // Run immediately on startup
+  processPipelineThreads(client);
+
+  // Then run every 12 hours (43200000 milliseconds)
+  setInterval(() => {
+    processPipelineThreads(client);
+  }, 43200000);
+
+  console.log("Pipeline scheduler started - will run every 12 hours");
+}
+
+module.exports = {
+  processPipelineThreads,
+  startPipelineScheduler,
+  extractDatesFromMessage,
+};

@@ -1,7 +1,7 @@
-const fs = require('node:fs');
-const path = require('node:path');
+const fs = require("node:fs");
+const path = require("node:path");
 
-const dataStorePath = path.join(__dirname, 'dataStore.json');
+const dataStorePath = path.join(__dirname, "dataStore.json");
 
 /**
  * Function to get data from the dataStore.json file.
@@ -10,12 +10,19 @@ const dataStorePath = path.join(__dirname, 'dataStore.json');
  * @returns {Object} The parsed JSON data from the file, or an object with an empty reminders array if the file does not exist.
  */
 function getData() {
-	if (fs.existsSync(dataStorePath)) {
-		return JSON.parse(String(fs.readFileSync(dataStorePath)));
-	} else {
-		console.log('[WARNING] The dataStore.json file called by dataStore.js is missing.');
-	}
-	return { reminders: [] };
+  if (fs.existsSync(dataStorePath)) {
+    const data = JSON.parse(String(fs.readFileSync(dataStorePath)));
+    // Ensure processedThreadIds field exists for backward compatibility
+    if (!data.processedThreadIds) {
+      data.processedThreadIds = [];
+    }
+    return data;
+  } else {
+    console.log(
+      "[WARNING] The dataStore.json file called by dataStore.js is missing."
+    );
+  }
+  return { reminders: [], processedThreadIds: [] };
 }
 
 /**
@@ -24,10 +31,10 @@ function getData() {
  * @param {Object} data - The data to write to the file.
  */
 function setData(data) {
-	fs.writeFileSync(dataStorePath, JSON.stringify(data, null, 2));
+  fs.writeFileSync(dataStorePath, JSON.stringify(data, null, 2));
 }
 
 module.exports = {
-	getData: getData,
-	setData: setData,
+  getData: getData,
+  setData: setData,
 };
