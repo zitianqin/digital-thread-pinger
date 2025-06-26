@@ -79,13 +79,8 @@ module.exports = {
   async execute(interaction) {
     // Obtain array of user's scheduled messages
     const messages = getData().reminders;
-    const userId = interaction.user.id;
-    let messageList;
-    if (userId === "492937885939531798") {
-      messageList = messages;
-    } else {
-      messageList = messages.filter((message) => message.user.id === userId);
-    }
+    // Show all messages to any user
+    const messageList = messages;
 
     // Create response
     let messageIndex = 0;
@@ -127,7 +122,7 @@ module.exports = {
         });
       } else if (i.customId === "delete") {
         originalMessage = messageList[messageIndex];
-        deleteScheduledMessage(originalMessage.id, userId, i);
+        deleteScheduledMessage(originalMessage.id, i.user.id, i);
         messageList.splice(messageIndex, 1);
 
         if (messageIndex > 0) {
