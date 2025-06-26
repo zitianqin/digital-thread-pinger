@@ -18,7 +18,7 @@ async function extractDatesFromMessage(messageContent) {
       messages: [
         {
           role: "system",
-          content: `You are a date extraction assistant. Extract all dates from the given message and return them in JSON format as an array of objects with the key 'Date' and value in DD/MM/YYYY format. If a year is not specified, assume 2025. For each date, also include a key 'joke' with a random dad joke (do not use the message content for the joke, just make up a new one). Only return valid JSON, no other text. Example: [{"Date": "09/07/2025", "joke": "I'm afraid for the calendar. Its days are numbered."}]`,
+          content: `You are a date extraction assistant. Extract all dates from the given message and return them in this exact JSON format: {"Dates": [{"Date": "DD/MM/YYYY", "joke": "dad joke here"}]}. If a year is not specified, assume 2025. Always return a JSON object with a 'Dates' key containing an array, even if there is only one date. Only return valid JSON, no other text.`,
         },
         {
           role: "user",
@@ -37,12 +37,26 @@ async function extractDatesFromMessage(messageContent) {
       return [];
     }
 
-    const parsed = JSON.parse(response);
-    const dateArray = Array.isArray(parsed.dates)
-      ? parsed.dates
-      : Array.isArray(parsed.Dates)
-      ? parsed.Dates
-      : [];
+    let parsed;
+    try {
+      parsed = JSON.parse(response);
+    } catch (e) {
+      console.error("Failed to parse LLM response as JSON:", response);
+      return [];
+    }
+
+    let dateArray = [];
+    if (Array.isArray(parsed.Dates)) {
+      dateArray = parsed.Dates;
+    } else if (parsed.Date) {
+      dateArray = [parsed];
+    } else if (Array.isArray(parsed)) {
+      dateArray = parsed;
+    } else if (parsed.dates && Array.isArray(parsed.dates)) {
+      dateArray = parsed.dates;
+    }
+    // Filter out any invalid date objects
+    dateArray = dateArray.filter((obj) => obj && obj.Date);
     return dateArray;
   } catch (error) {
     console.error("Error extracting dates from message:", error);
@@ -184,25 +198,27 @@ async function processPipelineThreads(client) {
             isPipelinePing: true,
           };
 
-          // Insert the ping into the reminders array in chronological order
-          let index = 0;
-          while (
-            index < data.reminders.length &&
-            data.reminders[index].unixReminderTime <= newItem.unixReminderTime
-          ) {
-            index++;
+          // Only add if not already present (avoid duplicates in this run)
+          if (!data.reminders.some((r) => r.id === newItem.id)) {
+            // Insert the ping into the reminders array in chronological order
+            let index = 0;
+            while (
+              index < data.reminders.length &&
+              data.reminders[index].unixReminderTime <= newItem.unixReminderTime
+            ) {
+              index++;
+            }
+            data.reminders.splice(index, 0, newItem);
+            scheduledAnyPing = true;
+            console.log(
+              `Scheduled ping for thread ${thread.id} on ${unixToDateString(
+                pingUnixTime
+              )}`
+            );
           }
-
-          data.reminders.splice(index, 0, newItem);
-          scheduledAnyPing = true;
-          console.log(
-            `Scheduled ping for thread ${thread.id} on ${unixToDateString(
-              pingUnixTime
-            )}`
-          );
         }
 
-        // Mark thread as processed if any ping was scheduled, or if shouldMarkAsProcessed, or if no dates found
+        // Mark thread as processed if any ping was scheduled, or if shouldMarkAsProcessed, or if no valid dates found
         if (scheduledAnyPing || shouldMarkAsProcessed || dates.length === 0) {
           processedThreadIds.push(thread.id);
           console.log(`Marked thread ${thread.id} as processed`);
@@ -224,12 +240,14 @@ async function processPipelineThreads(client) {
     // Purge duplicates and reminders for processed threads from scheduled messages
     const seenIds = new Set();
     data.reminders = data.reminders.filter((reminder) => {
-      // Remove if the thread is processed
-      if (reminder.id && reminder.id.startsWith("pipeline_")) {
-        const threadId = reminder.id.split("_")[1];
-        if (processedThreadIds.includes(threadId)) {
-          return false;
-        }
+      // Remove if the thread is processed (but only if not just added in this run)
+      if (
+        reminder.id &&
+        reminder.id.startsWith("pipeline_") &&
+        processedThreadIds.includes(reminder.id.split("_")[1]) &&
+        !allThreads.some((t) => t.id === reminder.id.split("_")[1]) // Only purge if not in current scan
+      ) {
+        return false;
       }
       // Remove duplicates (keep first occurrence)
       if (reminder.id && seenIds.has(reminder.id)) {
