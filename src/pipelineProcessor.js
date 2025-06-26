@@ -183,9 +183,7 @@ async function processPipelineThreads(client) {
 
           // Schedule ping to Digital Director, include joke if present
           const joke = dateObj.joke || dateObj.Joke;
-          const pingMessage = `<@&1289590871364210755> - ${
-            joke ? `[${joke}]` : ""
-          } This event was scheduled for ${dateStr}. Please review and take action.`;
+          const pingMessage = `<@&1289590871364210755>\n${joke ? joke : ""}`;
 
           const newItem = {
             id: `pipeline_${thread.id}_${dateStr}`,
@@ -196,6 +194,7 @@ async function processPipelineThreads(client) {
             attachments: [],
             anonymous: false,
             isPipelinePing: true,
+            joke: joke,
           };
 
           // Only add if not already present (avoid duplicates in this run)
@@ -219,7 +218,24 @@ async function processPipelineThreads(client) {
         }
 
         // Mark thread as processed if any ping was scheduled, or if shouldMarkAsProcessed, or if no valid dates found
-        if (scheduledAnyPing || shouldMarkAsProcessed || dates.length === 0) {
+        // Allow pings up to 4 days after the event date
+        const allPingDates = dates
+          .map((dateObj) => {
+            const dateStr = dateObj.Date;
+            if (!dateStr) return null;
+            return dateStringToUnix(dateStr) + 86400; // 1 day after
+          })
+          .filter(Boolean);
+        const now = Math.floor(Date.now() / 1000);
+        const allTooOld =
+          allPingDates.length > 0 &&
+          allPingDates.every((pingUnixTime) => now > pingUnixTime + 3 * 86400); // 4 days after event
+        if (
+          scheduledAnyPing ||
+          shouldMarkAsProcessed ||
+          dates.length === 0 ||
+          allTooOld
+        ) {
           processedThreadIds.push(thread.id);
           console.log(`Marked thread ${thread.id} as processed`);
         }
