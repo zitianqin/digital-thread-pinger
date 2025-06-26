@@ -172,6 +172,15 @@ async function processPipelineThreads(client) {
           const dateStr = dateObj.Date;
           if (!dateStr) continue;
 
+          // Parse the month and skip if May or before, or November or December
+          const [day, month, year] = dateStr.split("/").map(Number);
+          if (month <= 5 || month === 11 || month === 12) {
+            console.log(
+              `Skipping scheduling for date ${dateStr} (month filter)`
+            );
+            continue;
+          }
+
           const eventUnixTime = dateStringToUnix(dateStr);
           const pingUnixTime = eventUnixTime + 86400; // 1 day after the event
 
